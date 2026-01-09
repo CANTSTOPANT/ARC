@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ARC — Accurate Rent Calculator</title>
+
+  <!-- PWA-ish behavior when added to Home Screen -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ARC">
+  <meta name="theme-color" content="#0b0b0f">
+
+  <style>
+    :root { font-family: -apple-system, system-ui, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    body { margin: 0; background: #0b0b0f; color: #f2f2f7; }
+    header { padding: 16px 16px 8px; }
+    h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: 0.2px; }
+    .sub { margin: 6px 0 0; color: #b9bbc6; font-size: 13px; line-height: 1.35; }
+    .card { background: #141420; border: 1px solid #24243a; border-radius: 14px; margin: 12px 16px; padding: 14px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { font-size: 12px; color: #b9bbc6; display: block; margin-bottom: 6px; }
+    input, select {
+      width: 100%; padding: 10px 10px; border-radius: 10px;
+      border: 1px solid #2b2b45; background: #10101a; color: #f2f2f7;
+      font-size: 16px; outline: none;
+    }
+    input:focus, select:focus { border-color: #4a78ff; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .pill {
+      padding: 6px 10px; border-radius: 999px; background: #10101a; border: 1px solid #2b2b45;
+      font-size: 12px; color: #cfd1db;
+    }
+    .btnrow { display: flex; gap: 10px; margin-top: 12px; }
+    button {
+      flex: 1; padding: 10px 12px; border-radius: 12px; border: 1px solid #2b2b45;
+      background: #1b1b2b; color: #f2f2f7; font-size: 15px; font-weight: 700;
+    }
+    button:active { transform: scale(0.99); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #24243a; }
+    th { text-align: right; font-size: 12px; color: #b9bbc6; font-weight: 700; }
+    th:first-child, td:first-child { text-align: left; }
+    td { text-align: right; font-variant-numeric: tabular-nums; }
+    .muted { color: #b9bbc6; font-size: 12px; }
+    .footer { padding: 0 16px 18px; color: #8f92a3; font-size: 12px; line-height: 1.35; }
+    .warn { color: #ffd38a; font-weight: 700; }
+    .tiny { font-size: 11px; color: #8f92a3; margin-top: 6px; }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>ARC — Accurate Rent Calculator</h1>
+    <p class="sub">
+      Built to help Atlas Earth players estimate earnings using base parcel rates, passport bonuses, and boost multipliers (Base / 30× / 50×).
+    </p>
+    <p class="tiny">
+      Not affiliated with or endorsed by Atlas Reality.
+    </p>
+  </header>
+
+  <div class="card">
+    <div class="grid">
+      <div>
+        <label>Common parcels</label>
+        <input id="common" inputmode="numeric" placeholder="0" />
+      </div>
+      <div>
+        <label>Rare parcels</label>
+        <input id="rare" inputmode="numeric" placeholder="0" />
+      </div>
+      <div>
+        <label>Epic parcels</label>
+        <input id="epic" inputmode="numeric" placeholder="0" />
+      </div>
+      <div>
+        <label>Legendary parcels</label>
+        <input id="legendary" inputmode="numeric" placeholder="0" />
+      </div>
+
+      <div style="grid-column: 1 / -1;">
+        <label>Passport Level (permanent boost)</label>
+        <select id="passport">
+          <option value="0" selected>Level 0 — 0%</option>
+          <option value="5">Level 1 — 5%</option>
+          <option value="10">Level 2 — 10%</option>
+          <option value="15">Level 3 — 15%</option>
+          <option value="20">Level 4 — 20%</option>
+          <option value="25">Level 5 — 25%</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="btnrow">
+      <button id="calcBtn">Calculate</button>
+      <button id="resetBtn" title="Clear all inputs">Reset</button>
+    </div>
+
+    <div class="row">
+      <div class="pill" id="basePerSecondPill">Base/sec: —</div>
+      <div class="pill" id="afterPassportPill">After Passport/sec: —</div>
+      <div class="pill" id="passportPill">Passport: —</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Base</th>
+          <th>30×</th>
+          <th>50×</th>
+        </tr>
+      </thead>
+      <tbody id="resultsBody"></tbody>
+    </table>
+    <div class="muted" style="margin-top:10px;">
+      Month = 30 days. Year = 365 days.
+    </div>
+  </div>
+
+  <div class="footer">
+    <div><span class="warn">Locked base rates</span> (per parcel per second):</div>
+    <div>
+      Common: $0.0000000011 • Rare: $0.0000000016 • Epic: $0.0000000022 • Legendary: $0.0000000044
+    </div>
+  </div>
+
+<script>
+(() => {
+  // EXACT MATH: BigInt scaled dollars
+  const SCALE = 1000000000000000n; // 1e15
+
+  // Rates scaled to 1e15:
+  // 0.0000000011 * 1e15 = 1,100,000
+  const RATE_COMMON = 1100000n;
+  const RATE_RARE   = 1600000n;
+  const RATE_EPIC   = 2200000n;
+  const RATE_LEG    = 4400000n;
+
+  const TIMES = [
+    ["Per Second", 1],
+    ["Per Minute", 60],
+    ["Per Hour", 3600],
+    ["Per Day", 86400],
+    ["Per Week", 604800],
+    ["Per Month (30d)", 2592000],
+    ["Per Year (365d)", 31536000],
+  ];
+
+  const BOOSTS = [
+    ["Base", 1],
+    ["30×", 30],
+    ["50×", 50],
+  ];
+
+  function toIntOrZero(str) {
+    const cleaned = (str || "").replace(/[^\d]/g, "");
+    if (!cleaned) return 0n;
+    return BigInt(cleaned);
+  }
+
+  function formatMoneyFromUnits(units, maxDecimals = 12) {
+    const negative = units < 0n;
+    const abs = negative ? -units : units;
+
+    const whole = abs / SCALE;
+    let frac = (abs % SCALE).toString().padStart(15, "0");
+
+    frac = frac.slice(0, Math.min(maxDecimals, frac.length));
+    frac = frac.replace(/0+$/, "");
+    const fracPart = frac.length ? "." + frac : "";
+
+    const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return (negative ? "-$" : "$") + wholeStr + fracPart;
+  }
+
+  function computeBasePerSecondUnits(counts) {
+    const { common, rare, epic, legendary } = counts;
+    return (common * RATE_COMMON) + (rare * RATE_RARE) + (epic * RATE_EPIC) + (legendary * RATE_LEG);
+  }
+
+  // exact passport multiplier = (100 + pct) / 100
+  function applyPassport(units, passportPct) {
+    return [units * BigInt(100 + passportPct), 100n];
+  }
+
+  function rationalToUnits(num, den, multiplier, seconds) {
+    const n = num * BigInt(multiplier) * BigInt(seconds);
+    return n / den; // floor (matches typical truncation behavior)
+  }
+
+  const elCommon   = document.getElementById("common");
+  const elRare     = document.getElementById("rare");
+  const elEpic     = document.getElementById("epic");
+  const elLeg      = document.getElementById("legendary");
+  const elPassport = document.getElementById("passport");
+
+  const basePill = document.getElementById("basePerSecondPill");
+  const afterPassportPill = document.getElementById("afterPassportPill");
+  const passportPill = document.getElementById("passportPill");
+
+  const resultsBody = document.getElementById("resultsBody");
+  const calcBtn = document.getElementById("calcBtn");
+  const resetBtn = document.getElementById("resetBtn");
+
+  function calculateAndRender() {
+    const counts = {
+      common: toIntOrZero(elCommon.value),
+      rare: toIntOrZero(elRare.value),
+      epic: toIntOrZero(elEpic.value),
+      legendary: toIntOrZero(elLeg.value)
+    };
+
+    const passportPct = parseInt(elPassport.value, 10) || 0;
+
+    const basePerSecondUnits = computeBasePerSecondUnits(counts);
+    const [passNum, passDen] = applyPassport(basePerSecondUnits, passportPct);
+    const afterPassportPerSecondUnits = passNum / passDen;
+
+    basePill.textContent = "Base/sec: " + formatMoneyFromUnits(basePerSecondUnits, 12);
+    afterPassportPill.textContent = "After Passport/sec: " + formatMoneyFromUnits(afterPassportPerSecondUnits, 12);
+    passportPill.textContent = "Passport: +" + passportPct + "%";
+
+    resultsBody.innerHTML = "";
+
+    for (const [label, seconds] of TIMES) {
+      const tr = document.createElement("tr");
+
+      const tdLabel = document.createElement("td");
+      tdLabel.textContent = label;
+      tr.appendChild(tdLabel);
+
+      for (const [, boost] of BOOSTS) {
+        const td = document.createElement("td");
+        const amountUnits = rationalToUnits(passNum, passDen, boost, seconds);
+        td.textContent = formatMoneyFromUnits(amountUnits, 12);
+        tr.appendChild(td);
+      }
+
+      resultsBody.appendChild(tr);
+    }
+  }
+
+  calcBtn.addEventListener("click", calculateAndRender);
+
+  // Reset clears all inputs (blank) and sets passport back to Level 0
+  resetBtn.addEventListener("click", () => {
+    elCommon.value = "";
+    elRare.value = "";
+    elEpic.value = "";
+    elLeg.value = "";
+    elPassport.value = "0";
+    calculateAndRender();
+  });
+
+  [elCommon, elRare, elEpic, elLeg, elPassport].forEach(el => {
+    el.addEventListener("input", calculateAndRender);
+    el.addEventListener("change", calculateAndRender);
+  });
+
+  // Start blank (user enters values)
+  calculateAndRender();
+})();
+</script>
+
+</body>
+</html>
